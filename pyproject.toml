@@ -54,7 +54,7 @@ dev = [
 [project.urls]
 Homepage = "https://runcrate.ai"
 Repository = "https://github.com/runcrateai/runcrate-ray"
-Documentation = "https://www.runcrate.ai/docs"
+Documentation = "https://www.runcrate.ai/docs/integrations/ray"
 Issues = "https://github.com/runcrateai/runcrate-ray/issues"
 
 [tool.hatch.build.targets.wheel]

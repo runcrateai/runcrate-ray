@@ -4,6 +4,8 @@ External Ray autoscaler `NodeProvider` for [Runcrate](https://runcrate.ai), an A
 
 `runcrate-ray` plugs into Ray's built-in `provider.type: external` mechanism so you can launch, autoscale, and tear down multi-node GPU Ray clusters on Runcrate with `ray up`, `ray exec`, `ray submit`, `ray dashboard`, and `ray down` on any Ray 2.x installation.
 
+Full setup guide and API reference: [Runcrate Ray integration docs](https://www.runcrate.ai/docs/integrations/ray).
+
 ## Features
 
 - **Drop-in Ray 2.x support:** Works with Ray Autoscaler V1 (Ray 2.9+) and Autoscaler V2 (`NodeProviderAdapter`, Ray 2.50+) via `provider.type: external` and `provider.module: runcrate_ray.RuncrateNodeProvider`.
