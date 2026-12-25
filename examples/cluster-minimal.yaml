@@ -1,0 +1,126 @@
+# Minimal Ray GPU cluster on Runcrate.
+#
+# Usage:
+#   pip install runcrate-ray "ray[default]==2.61.0"
+#   export RUNCRATE_API_KEY="rc_live_..."
+#   ray up -y examples/cluster-minimal.yaml
+#   ray exec examples/cluster-minimal.yaml 'ray status'
+#   ray submit examples/cluster-minimal.yaml train.py
+#   ray down -y examples/cluster-minimal.yaml
+#
+# Defense-in-depth: Ray 2.50+ also supports `auth_mode: token` via ~/.ray/auth_token
+# alongside Runcrate's cluster-IP-scoped firewall rules.
+
+cluster_name: runcrate-ray-minimal
+
+max_workers: 2
+upscaling_speed: 1.0
+idle_timeout_minutes: 5
+
+provider:
+  type: external
+  module: runcrate_ray.RuncrateNodeProvider
+  manage_firewall: true
+
+auth:
+  ssh_user: root
+
+head_node_type: ray_head
+
+available_node_types:
+  ray_head:
+    resources: {}
+    node_config:
+      gpu_type: L40S
+      gpu_count: 1
+  gpu_worker:
+    min_workers: 0
+    max_workers: 2
+    resources: {}
+    node_config:
+      gpu_type: H100
+      gpu_count: 1
+
+file_mounts: {}
+cluster_synced_files: []
+file_mounts_sync_continuously: false
+rsync_exclude: []
+rsync_filter: []
+
+initialization_commands:
+  # On 1:1 NAT VMs, alias the instance public IP onto lo so Ray agents can bind
+  # and local GCS clients avoid NAT hairpinning.
+  - >-
+    if [ -n "${RUNCRATE_NODE_IP:-}" ] && command -v ip >/dev/null 2>&1 && ! ip -o addr show | grep -Fq " ${RUNCRATE_NODE_IP}/"; then
+      ip addr replace "${RUNCRATE_NODE_IP}/32" dev lo ||
+      echo "WARNING: could not alias ${RUNCRATE_NODE_IP}/32 onto lo (missing NET_ADMIN); falling back to local NIC IP" >&2;
+    fi
+
+setup_commands:
+  # Pin Python and Ray versions in an isolated venv (for ubuntu-devbox) so heterogeneous hosts
+  # always pass Ray's version check without colliding with Runcrate boot setup.
+  - >-
+    set -euo pipefail;
+    export PATH="/root/.local/bin:$PATH";
+    PYTHON_VERSION="${PYTHON_VERSION:-3.11.11}";
+    RAY_VERSION="${RAY_VERSION:-2.61.0}";
+    if command -v uv >/dev/null 2>&1; then
+      [ -x /opt/runcrate-ray-venv/bin/python ] || uv venv --python "$PYTHON_VERSION" /opt/runcrate-ray-venv;
+      uv pip install --python /opt/runcrate-ray-venv/bin/python -q "ray[default]==$RAY_VERSION" runcrate-ray;
+    else
+      [ -x /opt/runcrate-ray-venv/bin/python ] || python3 -m venv --system-site-packages /opt/runcrate-ray-venv;
+      /opt/runcrate-ray-venv/bin/pip install -q "ray[default]==$RAY_VERSION" runcrate-ray;
+    fi;
+    ln -sf /opt/runcrate-ray-venv/bin/ray /usr/local/bin/ray;
+    ln -sf /opt/runcrate-ray-venv/bin/python /usr/local/bin/python;
+    printf 'export PATH="/opt/runcrate-ray-venv/bin:$PATH"\n' > /etc/profile.d/runcrate-ray-venv.sh
+
+head_setup_commands: []
+worker_setup_commands: []
+
+head_start_ray_commands:
+  - /opt/runcrate-ray-venv/bin/ray stop
+  - >-
+    NODE_IP="$(hostname -I | awk '{print $1}')";
+    if [ -n "${RUNCRATE_NODE_IP:-}" ] && command -v ip >/dev/null 2>&1 && ip -o addr show | grep -Fq " ${RUNCRATE_NODE_IP}/"; then
+      NODE_IP="$RUNCRATE_NODE_IP";
+    fi;
+    ulimit -n 65536;
+    /opt/runcrate-ray-venv/bin/ray start --head
+    --node-ip-address="$NODE_IP"
+    --port=6379
+    --node-manager-port=6380
+    --object-manager-port=6381
+    --dashboard-agent-grpc-port=6382
+    --runtime-env-agent-port=6383
+    --metrics-export-port=6384
+    --dashboard-agent-listen-port=6385
+    --min-worker-port=23000
+    --max-worker-port=23999
+    --dashboard-host=127.0.0.1
+    --dashboard-port=8265
+    --autoscaling-config=~/ray_bootstrap_config.yaml
+
+worker_start_ray_commands:
+  - /opt/runcrate-ray-venv/bin/ray stop
+  - >-
+    for _ in $(seq 1 60); do
+      timeout 2 bash -c 'exec 3<>/dev/tcp/"$1"/6379' _ "$RAY_HEAD_IP" 2>/dev/null && break;
+      sleep 1;
+    done;
+    NODE_IP="$(hostname -I | awk '{print $1}')";
+    if [ -n "${RUNCRATE_NODE_IP:-}" ] && command -v ip >/dev/null 2>&1 && ip -o addr show | grep -Fq " ${RUNCRATE_NODE_IP}/"; then
+      NODE_IP="$RUNCRATE_NODE_IP";
+    fi;
+    ulimit -n 65536;
+    /opt/runcrate-ray-venv/bin/ray start
+    --address="$RAY_HEAD_IP:6379"
+    --node-ip-address="$NODE_IP"
+    --node-manager-port=6380
+    --object-manager-port=6381
+    --dashboard-agent-grpc-port=6382
+    --runtime-env-agent-port=6383
+    --metrics-export-port=6384
+    --dashboard-agent-listen-port=6385
+    --min-worker-port=23000
+    --max-worker-port=23999
